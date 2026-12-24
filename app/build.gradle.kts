@@ -78,6 +78,7 @@ android {
             dimension = "channel"
         }
         create("default") {
+            applicationId = "com.hinnka.mycamera.cine"
             dimension = "channel"
         }
         create("samsung") {

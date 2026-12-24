@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cine_title">CINE</string>
+    <string name="cine_af">AF Sinematik</string>
+    <string name="cine_rack">Rack Focus</string>
+    <string name="cine_hold">Terkunci</string>
+    <string name="cine_start">Aktifkan AF</string>
+    <string name="cine_stop">Stop</string>
+    <string name="cine_back">Keluar Cine</string>
+    <string name="cine_set_a">Simpan A</string>
+    <string name="cine_set_b">Simpan B</string>
+    <string name="cine_ab">A → B</string>
+    <string name="cine_ba">B → A</string>
+    <string name="cine_linear">Linear</string>
+    <string name="cine_ease">Ease In-Out</string>
+    <string name="cine_lock">Kunci akhir</string>
+    <string name="cine_release">Pulihkan</string>
+    <string name="cine_positioning">Ke awal</string>
+    <string name="cine_settling">Menetap</string>
+    <string name="cine_progress">Pindah %1$d%%</string>
+    <string name="cine_speed">Kecepatan</string>
+    <string name="cine_delay">Jeda</string>
+    <string name="cine_smoothing">Kehalusan</string>
+    <string name="cine_sensitivity">Sensitivitas</string>
+    <string name="cine_duration">Durasi</string>
+    <string name="cine_focus">Jauh → dekat</string>
+    <string name="cine_pct">%1$d%%</string>
+    <string name="cine_time">%1$d ms</string>
+    <string name="cine_seconds">%1$.1f dtk</string>
+    <string name="cine_reset">Tengah / mata</string>
+    <string name="cine_tracking">Mengikuti mata</string>
+    <string name="cine_hint">Ketuk subjek atau gunakan AF mata. Fokus bisa maju mundur jika kontras rendah.</string>
+    <string name="cine_rack_hint">Atur fokus lalu simpan A. Ulangi untuk B. Durasi dihitung sejak lensa tiba di titik awal.</string>
+    <string name="cine_unsupported">Lensa perlu mendukung fokus manual dan pembacaan posisi.</string>
+    <string name="cine_error_lens">Lensa tidak mengonfirmasi fokus. Kontrol bawaan dipulihkan.</string>
+    <string name="cine_error_preview">Pengukuran pratinjau terputus. Kontrol bawaan dipulihkan.</string>
+    <string name="cine_warning">Cek fokus</string>
+    <string name="cine_a">A · %1$d%%</string>
+    <string name="cine_b">B · %1$d%%</string>
+</resources>

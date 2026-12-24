@@ -719,6 +719,31 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var locationTrackingForeground = false
 
     val state: StateFlow<CameraState> = cameraController.state
+    internal val cineFocus = cameraController.cineFocus
+    internal var cineEye by mutableStateOf<Pair<Float, Float>?>(null)
+        private set
+    private val cinePixels = IntArray(64 * 64)
+
+    internal fun controlCineFocus(action: CineAction) {
+        if (action !is CineAction.Configure && action !is CineAction.Mark) cineEye = null
+        cameraController.controlCineFocus(action)
+    }
+
+    /** Read a small patch before handing the original bitmap to the eye detector. */
+    private fun measureCineFocus(frame: EyeFocusPreviewFrame, control: CineUi) {
+        val bitmap = frame.bitmap
+        val size = minOf(64, bitmap.width, bitmap.height) / 4 * 4
+        if (size < 8) return
+        val point = control.manualTarget ?: cineEye
+        val x = (((point?.first ?: 0.5f) * bitmap.width).roundToInt() - size / 2)
+            .coerceIn(0, bitmap.width - size)
+        val y = (((point?.second ?: 0.5f) * bitmap.height).roundToInt() - size / 2)
+            .coerceIn(0, bitmap.height - size)
+        bitmap.getPixels(cinePixels, 0, size, x, y, size, size)
+        cameraController.observeCineFocus(
+            CineSample.measure(cinePixels, size), frame.sampleStartedAtNanos / 1_000_000L,
+        )
+    }
     val photoCaptureCapabilities = cameraController.photoCaptureCapabilities
     val livePhotoRecorder get() = cameraController.livePhotoRecorder
     val realtimeStabilizationCoordinator get() = cameraController.realtimeStabilizationCoordinator
@@ -4660,13 +4685,19 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun handleEyeFocusInputUpdate(frame: EyeFocusPreviewFrame) {
         val cameraState = state.value
+        val cine = cineFocus.value
+        val continuous = cine.mode == CineMode.CONTINUOUS && cameraState.captureMode == CaptureMode.VIDEO
+        if (continuous && cameraState.isPreviewActive) measureCineFocus(frame, cine)
         val acceptsEyeFocus = userPreferencesRepository.current.eyeFocusEnabled &&
             isEyeFocusRuntimeAvailable &&
             cameraState.isPreviewActive &&
-            cameraState.isAutoFocus &&
-            !cameraState.isHyperfocalFocusEnabled &&
             !cameraState.isCapturing &&
-            (cameraState.focusPoint == null || cameraState.focusPointSource == FocusPointSource.EYE)
+            if (cine.active) {
+                continuous && cine.manualTarget == null
+            } else {
+                cameraState.isAutoFocus && !cameraState.isHyperfocalFocusEnabled &&
+                    (cameraState.focusPoint == null || cameraState.focusPointSource == FocusPointSource.EYE)
+            }
         if (!acceptsEyeFocus) {
             frame.bitmap.recycle()
             completeEyeFocusInput()
@@ -4687,6 +4718,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun handleEyeFocusTarget(target: PreviewEyeFocusProcessor.EyeTarget) {
         val cameraState = state.value
+        val cine = cineFocus.value
+        if (cine.active) {
+            if (cine.mode == CineMode.CONTINUOUS && cine.manualTarget == null &&
+                userPreferencesRepository.current.eyeFocusEnabled && isEyeFocusRuntimeAvailable &&
+                cameraState.isPreviewActive && cameraState.captureMode == CaptureMode.VIDEO &&
+                target.x.isFinite() && target.y.isFinite()
+            ) {
+                cineEye = target.x.coerceIn(0f, 1f) to target.y.coerceIn(0f, 1f)
+            }
+            return
+        }
         if (
             !userPreferencesRepository.current.eyeFocusEnabled ||
             !isEyeFocusRuntimeAvailable ||
@@ -4733,6 +4775,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun resetEyeFocusTracking(cancelCameraFocus: Boolean, reason: String) {
+        cineEye = null
         lastEyeFocusTriggerPoint = null
         lastEyeFocusTriggerElapsedMs = 0L
         if (cancelCameraFocus) {

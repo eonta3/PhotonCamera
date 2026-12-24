@@ -752,6 +752,96 @@ class Camera2Controller(private val context: Context) {
     private val _state = MutableStateFlow(CameraState())
     val state: StateFlow<CameraState> = _state.asStateFlow()
 
+    // A temporary override of the preview/record request only. Never copy it
+    // into the user's saved AF, MF or hyperfocal settings.
+    private val cine = CineFocus()
+    private val cineUi = MutableStateFlow(cine.ui)
+    internal val cineFocus = cineUi.asStateFlow()
+
+    internal fun controlCineFocus(action: CineAction) {
+        val handler = cameraHandler ?: return
+        handler.post {
+            val state = _state.value
+            if (!state.isPreviewActive || state.captureMode != CaptureMode.VIDEO ||
+                state.isCapturing || isCaptureFocusFrozen || handler !== cameraHandler
+            ) return@post
+            cine.command(action, SystemClock.elapsedRealtime())
+            publishCineFocus()
+        }
+    }
+
+    internal fun observeCineFocus(sample: CineSample, capturedAtMs: Long) {
+        val handler = cameraHandler ?: return
+        handler.post {
+            if (handler === cameraHandler && _state.value.captureMode == CaptureMode.VIDEO) {
+                cine.sample(sample, capturedAtMs)
+            }
+        }
+    }
+
+    private fun onCineFrame(cameraId: String, result: TotalCaptureResult) {
+        val state = _state.value
+        if (state.captureMode != CaptureMode.VIDEO) {
+            if (cine.ui.active || cine.ui.available) {
+                cine.reset()
+                publishCineFocus()
+            }
+            return
+        }
+        val limit = state.minimumFocusDistance
+        val supported = limit > 0f && limit.isFinite() &&
+            CaptureRequest.CONTROL_AF_MODE_OFF in availableAfModes &&
+            isCaptureRequestKeyAvailable(CaptureRequest.LENS_FOCUS_DISTANCE.name)
+        if (!supported) {
+            if (cine.ui.active || cine.ui.available) {
+                cine.reset()
+                publishCineFocus()
+            }
+            return
+        }
+        cine.frame(
+            timeMs = SystemClock.elapsedRealtime(),
+            lensId = "${state.currentCameraId}/$cameraId/$limit",
+            actual = result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.div(limit),
+            manual = result.get(CaptureResult.CONTROL_AF_MODE) == CaptureResult.CONTROL_AF_MODE_OFF,
+            moving = result.get(CaptureResult.LENS_STATE) == CaptureResult.LENS_STATE_MOVING,
+            isPaused = state.videoRecordingState.isPaused,
+        )
+        publishCineFocus()
+    }
+
+    private fun publishCineFocus() {
+        val before = cineUi.value
+        val next = cine.ui
+        if (before == next) return
+        cineUi.value = next
+        if (before.position == next.position) return
+        val builder = previewRequestBuilder ?: return
+        if (!before.active && next.active) {
+            clearPointFocusState(preserveMeteringPoint = true)
+            clearCustomAfRegions(builder)
+            applyMeteringRegions()
+        }
+        if (before.active && !next.active) {
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, null)
+            next.problem?.let { PLog.w(TAG, "Restoring camera focus: $it") }
+        }
+        applyFocusSettings(builder, _state.value)
+        updatePreview()
+    }
+
+    private fun resetCineFocus() {
+        cine.reset()
+        cineUi.value = cine.ui
+    }
+
+    private fun releaseCineForNativeControl() {
+        if (!cine.ui.active) return
+        cine.restore()
+        publishCineFocus()
+    }
+
+
     private val _photoCaptureCapabilities = MutableStateFlow(PhotoCaptureCapabilities())
     val photoCaptureCapabilities: StateFlow<PhotoCaptureCapabilities> = _photoCaptureCapabilities.asStateFlow()
 
@@ -1738,6 +1828,7 @@ class Camera2Controller(private val context: Context) {
                 }
                 if (session === captureSession) {
                     submitCurrentStabilizationResult(request, result, cameraId, physicalResult, externalLens)
+                    onCineFrame(cameraId, result)
                 }
             }
 
@@ -2720,6 +2811,7 @@ class Camera2Controller(private val context: Context) {
     }
 
     private fun clearCameraSessionState(reason: String, closeImageReader: Boolean = true) {
+        resetCineFocus()
         cameraHandler?.removeCallbacks(applyRawCaptureOutput)
         cameraHandler?.removeCallbacks(applyPhotoResolutionChange)
         burstCapturing = false
@@ -5983,13 +6075,15 @@ class Camera2Controller(private val context: Context) {
 
     private fun applyFocusSettings(builder: CaptureRequest.Builder, state: CameraState) {
         if (applyFrozenCaptureFocus(builder)) return
-        if (state.isAutoFocus) {
+        val cinePosition = cineUi.value.position.takeIf { state.captureMode == CaptureMode.VIDEO }
+        if (cinePosition == null && state.isAutoFocus) {
             applyAutoFocusSettings(builder, state)
             return
         }
 
         val clampedDistance = if (state.minimumFocusDistance > 0f) {
-            state.focusDistance.coerceIn(0f, state.minimumFocusDistance)
+            cinePosition?.let { it * state.minimumFocusDistance }
+                ?: state.focusDistance.coerceIn(0f, state.minimumFocusDistance)
         } else {
             0f
         }
@@ -7986,6 +8080,7 @@ class Camera2Controller(private val context: Context) {
             handler.post { setAutoFocus(auto) }
             return
         }
+        releaseCineForNativeControl()
         clearHyperfocalFocusMemory()
         clearPointFocusState()
         _state.value = _state.value.copy(
@@ -8015,6 +8110,7 @@ class Camera2Controller(private val context: Context) {
             handler.post { setFocusDistance(distance) }
             return
         }
+        releaseCineForNativeControl()
         val minFocusDistance = _state.value.minimumFocusDistance
         if (minFocusDistance <= 0) return
 
@@ -8043,6 +8139,7 @@ class Camera2Controller(private val context: Context) {
             handler.post { setHyperfocalFocusEnabled(enabled) }
             return
         }
+        releaseCineForNativeControl()
         if (enabled) {
             applyHyperfocalFocus(storePreviousFocus = true, updatePreview = true)
         } else {
@@ -8331,6 +8428,7 @@ class Camera2Controller(private val context: Context) {
             }
             return
         }
+        if (cineUi.value.active) return
         if (isCaptureFocusFrozen || _state.value.isCapturing) {
             PLog.d(TAG, "Ignoring focus update while capture focus is frozen")
             return
@@ -8584,6 +8682,14 @@ class Camera2Controller(private val context: Context) {
             }
         }
         if (!baseModeChanged) return
+        if (mode != CaptureMode.VIDEO) {
+            cameraHandler?.post {
+                if (_state.value.captureMode != CaptureMode.VIDEO) {
+                    cine.reset()
+                    publishCineFocus()
+                }
+            }
+        }
         if (mode == CaptureMode.VIDEO) {
             livePhotoRecorder.stopRecording()
             refreshVideoCapabilities()
@@ -10972,6 +11078,7 @@ class Camera2Controller(private val context: Context) {
     private fun invalidateCaptureSession(session: CameraCaptureSession?, reason: String) {
         // A delayed close callback from the old session must not clear its replacement.
         if (session == null || captureSession !== session) return
+        resetCineFocus()
         clearStabilizationInput()
         clearRawPreview()
         captureSession = null

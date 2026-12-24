@@ -1,4 +1,4 @@
-name: Photon Cine Test
+name: Photon Cine
 on:
   push:
     branches: ['imran/photon-cine']
@@ -8,6 +8,21 @@ permissions:
   contents: read
 
 jobs:
+  focus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run focus simulations against production Kotlin
+        run: |
+          set -euo pipefail
+          camera=app/src/main/java/com/hinnka/mycamera/camera
+          kotlinc "$camera/CineFocus.kt" "$camera/CineContrast.kt" tools/cine/VerifyFocus.kt \
+            -include-runtime -d "$RUNNER_TEMP/verify-focus.jar"
+          java -jar "$RUNNER_TEMP/verify-focus.jar" | tee -a "$GITHUB_STEP_SUMMARY"
+
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
@@ -31,18 +46,16 @@ jobs:
           test -x "$sdkmanager"
           "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
 
-      - name: Use a separate app ID and label on this runner only
+      - name: Check the separate app ID and set the launcher label
         run: |
           set -euo pipefail
           build=app/build.gradle.kts
-          test "$(grep -Fc 'applicationId = "com.hinnka.mycamera"' "$build")" -eq 1
-          sed -i 's/applicationId = "com\.hinnka\.mycamera"/applicationId = "com.hinnka.mycamera.cinetest"/' "$build"
           grep -Fq 'namespace = "com.hinnka.mycamera"' "$build"
-          grep -Fq 'applicationId = "com.hinnka.mycamera.cinetest"' "$build"
+          grep -Fq 'applicationId = "com.hinnka.mycamera.cine"' "$build"
           for file in app/src/main/res/values*/strings.xml; do
-            sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">Photon Cine Test</string>|' "$file"
+            sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">Photon Cine</string>|' "$file"
           done
-          grep -Fq '<string name="app_name">Photon Cine Test</string>' app/src/main/res/values/strings.xml
+          grep -Fq '<string name="app_name">Photon Cine</string>' app/src/main/res/values/strings.xml
           chmod +x gradlew
 
       # A test-only certificate is created for a single run. Never publish the key.
@@ -59,38 +72,58 @@ jobs:
           export ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD="$ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD"
           keytool -genkeypair -noprompt -storetype PKCS12 -keyalg RSA -keysize 3072 \
             -keystore "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE" -alias "$ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS" \
-            -storepass:env ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD -validity 3650 -dname "CN=Photon Cine Test"
+            -storepass:env ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD -validity 3650 -dname "CN=Photon Cine"
           ./gradlew :app:assembleDefaultRelease --no-daemon --console=plain --max-workers=3
 
       - name: Verify package, signature, ARM64 and LUT declarations
         run: |
           set -euo pipefail
-          apk=Photon-Cine-Test.apk
+          apk=Photon-Cine.apk
           cp app/build/outputs/apk/default/release/app-default-release.apk "$apk"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" verify --print-certs "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -Fq "package: name='com.hinnka.mycamera.cinetest'" "$RUNNER_TEMP/badging.txt"
-          grep -Fq "application-label:'Photon Cine Test'" "$RUNNER_TEMP/badging.txt"
+          grep -Fq "package: name='com.hinnka.mycamera.cine'" "$RUNNER_TEMP/badging.txt"
+          grep -Fq "application-label:'Photon Cine'" "$RUNNER_TEMP/badging.txt"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/entries.txt"
           grep -Fxq 'lib/arm64-v8a/libmy-native-lib.so' "$RUNNER_TEMP/entries.txt"
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
           grep -Fq 'application/x-cube' "$RUNNER_TEMP/manifest.txt"
           for suffix in fileprovider mgc.look mgc.raw; do
-            grep -Fq "com.hinnka.mycamera.cinetest.$suffix" "$RUNNER_TEMP/manifest.txt"
+            grep -Fq "com.hinnka.mycamera.cine.$suffix" "$RUNNER_TEMP/manifest.txt"
           done
           {
-            echo "Photon Cine Test • $GITHUB_SHA"
+            echo "Photon Cine • $GITHUB_SHA"
             echo
             echo 'Temporary certificate. Check installation, video and LUTs on the phone.'
             echo
-            sha256sum "$apk"
+            sha256sum "$apk" | tee /dev/stderr
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the APK only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: Photon-Cine-Test.apk
+          path: Photon-Cine.apk
           archive: false
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 7
+
+  install:
+    needs: [apk, focus]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Photon-Cine.apk
+          path: received
+          skip-decompress: true
+      - name: Install alongside upstream 1.29.5 on an isolated emulator and test the launcher
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find received -type f)
+          test "${#files[@]}" -eq 1
+          bash tools/cine/verify-install.sh "${files[0]}"

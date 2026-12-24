@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cine_title">CINE</string>
+    <string name="cine_af">Cinematic AF</string>
+    <string name="cine_rack">Rack Focus</string>
+    <string name="cine_hold">Locked</string>
+    <string name="cine_start">Enable AF</string>
+    <string name="cine_stop">Stop</string>
+    <string name="cine_back">Exit Cine</string>
+    <string name="cine_set_a">Set A</string>
+    <string name="cine_set_b">Set B</string>
+    <string name="cine_ab">A → B</string>
+    <string name="cine_ba">B → A</string>
+    <string name="cine_linear">Linear</string>
+    <string name="cine_ease">Ease In-Out</string>
+    <string name="cine_lock">Lock end</string>
+    <string name="cine_release">Restore</string>
+    <string name="cine_positioning">To start</string>
+    <string name="cine_settling">Settling</string>
+    <string name="cine_progress">Pull %1$d%%</string>
+    <string name="cine_speed">Speed</string>
+    <string name="cine_delay">Delay</string>
+    <string name="cine_smoothing">Smoothing</string>
+    <string name="cine_sensitivity">Sensitivity</string>
+    <string name="cine_duration">Duration</string>
+    <string name="cine_focus">Far → near</string>
+    <string name="cine_pct">%1$d%%</string>
+    <string name="cine_time">%1$d ms</string>
+    <string name="cine_seconds">%1$.1f s</string>
+    <string name="cine_reset">Center / eye</string>
+    <string name="cine_tracking">Following eye</string>
+    <string name="cine_hint">Tap a subject or use Eye AF. Low contrast may cause focus hunting.</string>
+    <string name="cine_rack_hint">Focus, save A, then repeat for B. The timer starts when the lens reaches the starting point.</string>
+    <string name="cine_unsupported">This lens needs manual focus and position feedback.</string>
+    <string name="cine_error_lens">Lens did not confirm focus. Original controls restored.</string>
+    <string name="cine_error_preview">No preview measurements. Original controls restored.</string>
+    <string name="cine_warning">Check focus</string>
+    <string name="cine_a">A · %1$d%%</string>
+    <string name="cine_b">B · %1$d%%</string>
+</resources>

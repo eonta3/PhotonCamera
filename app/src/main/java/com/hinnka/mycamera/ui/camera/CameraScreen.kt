@@ -107,6 +107,8 @@ import com.hinnka.mycamera.R
 import com.hinnka.mycamera.lut.PresetThumbnailInput
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.CameraState
+import com.hinnka.mycamera.camera.CineAction
+import com.hinnka.mycamera.camera.CineMode
 import com.hinnka.mycamera.camera.FocusPointSource
 import com.hinnka.mycamera.camera.LensType
 import com.hinnka.mycamera.camera.MeteringMode
@@ -1471,12 +1473,14 @@ fun CameraScreen(
                     val currentCameraId = state.currentCameraId
                     val calibrationOffset by viewModel.getCameraOrientationOffset(currentCameraId)
                         .collectAsState(initial = 0)
-                    val eyeFocusActive = eyeFocusEnabled &&
+                    val cineState by viewModel.cineFocus.collectAsState()
+                    val continuous = isVideoMode && cineState.mode == CineMode.CONTINUOUS
+                    val eyeFocusActive = eyeFocusEnabled && !cineState.active &&
                         viewModel.isEyeFocusRuntimeAvailable &&
                         state.isAutoFocus &&
                         !state.isHyperfocalFocusEnabled &&
                         (state.focusPoint == null || state.focusPointSource == FocusPointSource.EYE)
-                    val showFocusMagnifier = focusMagnifierEnabled &&
+                    val showFocusMagnifier = focusMagnifierEnabled && !cineState.active &&
                         state.isPreviewActive &&
                         !state.isAutoFocus &&
                         !state.isHyperfocalFocusEnabled &&
@@ -1528,7 +1532,11 @@ fun CameraScreen(
                                 viewModel.closeCamera(surfaceTexture)
                             },
                             onTap = { x, y, w, h ->
-                                if (state.isFocusLocked) {
+                                if (continuous && w > 0 && h > 0 && activePanel == ActivePanel.NONE) {
+                                    viewModel.controlCineFocus(CineAction.Target(
+                                        (x / w).coerceIn(0f, 1f) to (y / h).coerceIn(0f, 1f)
+                                    ))
+                                } else if (state.isFocusLocked) {
                                     viewModel.unlockFocus()
                                 } else if (activePanel != ActivePanel.NONE) {
                                     activePanel = ActivePanel.NONE
@@ -1555,7 +1563,7 @@ fun CameraScreen(
                                     hy
                                 )
                             },
-                            onEyeFocusInputAvailable = if (eyeFocusActive) {
+                            onEyeFocusInputAvailable = if (eyeFocusActive || continuous) {
                                 viewModel::handleEyeFocusInputUpdate
                             } else {
                                 null
@@ -1568,7 +1576,7 @@ fun CameraScreen(
                             livePhotoRecorder = viewModel.livePhotoRecorder,
                             videoLogProfile = state.videoConfig.logProfile,
                             isEyeFocusBusy = viewModel.isEyeFocusBusy,
-                            isAutoFocus = state.isAutoFocus,
+                            isAutoFocus = if (cineState.active) continuous else state.isAutoFocus,
                             focusPeakingEnabled = focusPeakingEnabled && !state.isHyperfocalFocusEnabled,
                             focusMagnifierTopInset = overlayTopPadding.takeIf { showFocusMagnifier },
                             stabilizationCoordinator = viewModel.realtimeStabilizationCoordinator,
@@ -1784,6 +1792,19 @@ fun CameraScreen(
                     }
 
                     LutSwipeIndicator(state = lutSwipeState)
+                    if (isVideoMode && state.isPreviewActive && !glassPanelVisible &&
+                        !showClassicControlsSheet && !previewTransitionActive && !lensSwitchTransition.isActive
+                    ) {
+                        CineFocusOverlay(
+                            ui = cineState,
+                            nativePosition = if (state.minimumFocusDistance > 0f) {
+                                (state.focusDistance / state.minimumFocusDistance).coerceIn(0f, 1f)
+                            } else 0f,
+                            eye = if (eyeFocusEnabled) viewModel.cineEye else null,
+                            top = overlayTopPadding,
+                            onAction = viewModel::controlCineFocus,
+                        )
+                    }
                 }
         }
 
