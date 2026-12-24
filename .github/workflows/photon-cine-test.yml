@@ -1,0 +1,94 @@
+name: Photon Cine Test
+on:
+  push:
+    branches: ['imran/photon-cine']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: corretto
+          java-version: '21'
+
+      - name: Prepare Android tools
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
+
+      - name: Use a separate app ID and label on this runner only
+        run: |
+          set -euo pipefail
+          build=app/build.gradle.kts
+          test "$(grep -Fc 'applicationId = "com.hinnka.mycamera"' "$build")" -eq 1
+          sed -i 's/applicationId = "com\.hinnka\.mycamera"/applicationId = "com.hinnka.mycamera.cinetest"/' "$build"
+          grep -Fq 'namespace = "com.hinnka.mycamera"' "$build"
+          grep -Fq 'applicationId = "com.hinnka.mycamera.cinetest"' "$build"
+          for file in app/src/main/res/values*/strings.xml; do
+            sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">Photon Cine Test</string>|' "$file"
+          done
+          grep -Fq '<string name="app_name">Photon Cine Test</string>' app/src/main/res/values/strings.xml
+          chmod +x gradlew
+
+      # A test-only certificate is created for a single run. Never publish the key.
+      - name: Build one ARM64 test APK
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir="$(mktemp -d "$RUNNER_TEMP/photon.XXXXXXXX")"
+          trap 'rm -f -- "$keydir/test.p12"; rmdir -- "$keydir"' EXIT
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$keydir/test.p12"
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=photonlocal
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD"
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD="$ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keyalg RSA -keysize 3072 \
+            -keystore "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE" -alias "$ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS" \
+            -storepass:env ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD -validity 3650 -dname "CN=Photon Cine Test"
+          ./gradlew :app:assembleDefaultRelease --no-daemon --console=plain --max-workers=3
+
+      - name: Verify package, signature, ARM64 and LUT declarations
+        run: |
+          set -euo pipefail
+          apk=Photon-Cine-Test.apk
+          cp app/build/outputs/apk/default/release/app-default-release.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -Fq "package: name='com.hinnka.mycamera.cinetest'" "$RUNNER_TEMP/badging.txt"
+          grep -Fq "application-label:'Photon Cine Test'" "$RUNNER_TEMP/badging.txt"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/entries.txt"
+          grep -Fxq 'lib/arm64-v8a/libmy-native-lib.so' "$RUNNER_TEMP/entries.txt"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          grep -Fq 'application/x-cube' "$RUNNER_TEMP/manifest.txt"
+          for suffix in fileprovider mgc.look mgc.raw; do
+            grep -Fq "com.hinnka.mycamera.cinetest.$suffix" "$RUNNER_TEMP/manifest.txt"
+          done
+          {
+            echo "Photon Cine Test • $GITHUB_SHA"
+            echo
+            echo 'Temporary certificate. Check installation, video and LUTs on the phone.'
+            echo
+            sha256sum "$apk"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the APK only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: Photon-Cine-Test.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 2
