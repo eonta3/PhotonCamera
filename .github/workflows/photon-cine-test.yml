@@ -11,10 +11,34 @@ jobs:
   focus:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      previous_run: ${{ steps.existing.outputs.run }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 12
+      - name: Reuse the same signed APK for emulator-only retries
+        id: existing
+        if: startsWith(github.event.head_commit.message, 'ci(install):')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Photon-Cine.apk&per_page=30" \
+            --jq '.artifacts[] | select(.expired == false) | [.workflow_run.head_sha, .workflow_run.id] | @tsv' > "$RUNNER_TEMP/candidates"
+          while read -r sha run; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ ]] || continue
+            git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
+            if git diff --quiet "$sha" HEAD -- . ':!.github/workflows/photon-cine-test.yml' ':!tools/cine/verify-install.sh'; then
+              echo "Rechecking the APK from $sha (run $run)" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done < "$RUNNER_TEMP/candidates"
       - name: Run focus simulations against production Kotlin
         run: |
           set -euo pipefail
@@ -24,6 +48,8 @@ jobs:
           java -jar "$RUNNER_TEMP/verify-focus.jar" | tee -a "$GITHUB_STEP_SUMMARY"
 
   apk:
+    needs: focus
+    if: needs.focus.outputs.previous_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -110,6 +136,12 @@ jobs:
 
   install:
     needs: [apk, focus]
+    if: >-
+      !cancelled() && needs.focus.result == 'success' &&
+      (needs.apk.result == 'success' || (needs.apk.result == 'skipped' && needs.focus.outputs.previous_run != ''))
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
@@ -121,6 +153,8 @@ jobs:
           name: Photon-Cine.apk
           path: received
           skip-decompress: true
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.focus.outputs.previous_run || github.run_id }}
       - name: Install alongside upstream 1.29.5 on an isolated emulator and test the launcher
         run: |
           set -euo pipefail

@@ -23,7 +23,18 @@ grep -F "package: name='$stock'" "$RUNNER_TEMP/stock-info"
 "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/cine-info"
 grep -F "package: name='$cine'" "$RUNNER_TEMP/cine-info"
 "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" --install "$image" 'platform-tools' 'emulator'
-echo no | "$sdk/avdmanager" create avd -n cine35 -k "$image" --device pixel_5 --force
+# Some Linux images use XDG directories for avdmanager and ~/.android for the emulator.
+# Pin both tools to the same private AVD location and verify discovery before boot.
+export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$sdk/avdmanager" create avd -n cine35 -k "$image" --device pixel_5 \
+  --path "$ANDROID_AVD_HOME/cine35.avd" --force
+test -s "$ANDROID_AVD_HOME/cine35.avd/config.ini"
+# Set the absolute directory in the descriptor used by emulator -avd.
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/cine35.avd" > "$ANDROID_AVD_HOME/cine35.ini"
+"$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx cine35
 if [[ ! -w /dev/kvm ]]; then
   sudo chgrp "$(id -gn)" /dev/kvm
   sudo chmod g+rw /dev/kvm
@@ -41,7 +52,10 @@ cleanup() {
   timeout 10 "${adb[@]}" emu kill || kill "$emu" || true
 }
 trap cleanup EXIT
-timeout 150 "${adb[@]}" wait-for-device
+for attempt in {1..75}; do
+  kill -0 "$emu"
+  if timeout 3 "${adb[@]}" wait-for-device; then break; fi
+done
 for attempt in {1..100}; do
   if [[ "$("${adb[@]}" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
   kill -0 "$emu"
